@@ -1,0 +1,149 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    restart: always
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: payments
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+  
+  # Redis Cache
+  redis:
+    image: redis:7-alpine
+    restart: always
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+  
+  # RabbitMQ
+  rabbitmq:
+    image: rabbitmq:3-management
+    restart: always
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+  
+  # PgAdmin
+  pgadmin:
+    image: dpage/pgadmin4
+    restart: always
+    environment:
+      PGADMIN_DEFAULT_EMAIL: [EMAIL_ADDRESS]
+      PGADMIN_DEFAULT_PASSWORD: [PASSWORD]
+    ports:
+      - "5050:80"
+  
+  # Payment Gateway Service
+  payment-gateway:
+    image: payment-gateway-service
+    build: ./payment-gateway-service
+    restart: always
+    ports:
+      - "8080:8080"
+    environment:
+      DATABASE_URL: postgresql://admin:password@postgres:5432/payments
+      REDIS_URL: redis://redis:6379
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      STRIPE_SECRET_KEY: sk_test_YOUR_STRIPE_SECRET_KEY
+      JWT_SECRET: ${JWT_SECRET:-payment-gateway-secret}
+      LOG_LEVEL: info
+    depends_on:
+      - postgres
+      - redis
+      - rabbitmq
+  
+  # Payment Processing Service
+  payment-processor:
+    image: payment-processor
+    build: ./payment-processor
+    restart: always
+    environment:
+      DATABASE_URL: postgresql://admin:password@postgres:5432/payments
+      REDIS_URL: redis://redis:6379
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      JWT_SECRET: ${JWT_SECRET:-payment-processor-secret}
+      LOG_LEVEL: info
+    depends_on:
+      - postgres
+      - redis
+      - rabbitmq
+  
+  # Notification Service
+  notification-service:
+    image: notification-service
+    build: ./notification-service
+    restart: always
+    environment:
+      DATABASE_URL: postgresql://admin:password@postgres:5432/payments
+      REDIS_URL: redis://redis:6379
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      MAIL_HOST: smtp.gmail.com
+      MAIL_PORT: 587
+      MAIL_USER: [EMAIL_ADDRESS]
+      MAIL_PASS: ${MAIL_PASS}
+      JWT_SECRET: ${JWT_SECRET:-notification-secret}
+      LOG_LEVEL: info
+    depends_on:
+      - postgres
+      - redis
+      - rabbitmq
+  
+  # Web Application (Next.js)
+  frontend:
+    image: frontend-app
+    build: ./frontend
+    restart: always
+    ports:
+      - "3000:3000"
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8080
+      NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: pk_test_YOUR_STRIPE_PUBLISHABLE_KEY
+      NODE_ENV: production
+    depends_on:
+      - payment-gateway
+  
+  # API Gateway (Kong)
+  api-gateway:
+    image: kong:latest
+    restart: always
+    ports:
+      - "80:8000"
+      - "8443:8443"
+      - "8001:8001"
+      - "8444:8444"
+    environment:
+      KONG_DATABASE: kong
+      KONG_PROXY_ACCESS_LOG: /dev/stdout
+      KONG_ADMIN_ACCESS_LOG: /dev/stdout
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+      KONG_ADMIN_ERROR_LOG: /dev/stderr
+      KONG_ADMIN_GUI: 'on'
+      KONG_ADMIN_GUI_API_DOCS: 'on'
+    volumes:
+      - kong_data:/ Kong
+    depends_on:
+      - postgres
+  
+  # Documentation Portal (Swagger UI + AsyncAPI)
+  documentation:
+    image: swaggerapi/swagger-ui
+    restart: always
+    ports:
+      - "9000:8080"
+    environment:
+      URL: /swagger.json
+    volumes:
+      - ./docs/swagger.json:/usr/share/nginx/html/swagger.json
+      - ./docs/asyncapi.yaml:/usr/share/nginx/html/asyncapi.yaml
+    depends_on:
+      - api-gateway
+
+volumes:
+  postgres_data: {}
